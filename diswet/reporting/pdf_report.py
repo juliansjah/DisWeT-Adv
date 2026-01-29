@@ -100,11 +100,44 @@ def generate_report(result: DisWeTResult, sensitivity: SensitivityResult | None,
                  pdf.cell(col_width, row_height, metric, border=1)
                  pdf.cell(col_width, row_height, value, border=1, ln=1)
 
-    # 3. Visualizations
+    # 3. Uncertainty Parameters
+    if hasattr(result, "uncertainty_params") and result.uncertainty_params:
+        pdf.ln(10)
+        pdf.set_font("helvetica", 'B', 12)
+        pdf.cell(0, 10, "3. Uncertainty Parameters", ln=1)
+        
+        pdf.set_font("helvetica", size=9)
+        # Headers
+        headers = ["Name", "Stage", "Category", "Dist", "Mean", "Std"]
+        widths = [50, 25, 25, 25, 20, 20]
+        
+        pdf.set_fill_color(230, 230, 230)
+        pdf.set_font("helvetica", 'B', 9)
+        for h, w in zip(headers, widths):
+            pdf.cell(w, 8, h, border=1, fill=True)
+        pdf.ln()
+        
+        pdf.set_font("helvetica", size=9)
+        for param in result.uncertainty_params:
+            # param is a dict
+            name = str(param.get("name", "")).replace("_", " ").title()
+            # Truncate if too long
+            if len(name) > 25:
+                name = name[:22] + "..."
+            
+            pdf.cell(widths[0], 8, name, border=1)
+            pdf.cell(widths[1], 8, str(param.get("stage", "")), border=1)
+            pdf.cell(widths[2], 8, str(param.get("category", "")), border=1)
+            pdf.cell(widths[3], 8, str(param.get("distribution", "")), border=1)
+            pdf.cell(widths[4], 8, f"{param.get('mean', 0):.4f}", border=1)
+            pdf.cell(widths[5], 8, f"{param.get('std', 0):.4f}", border=1)
+            pdf.ln()
+
+    # 4. Visualizations
     if plots:
         pdf.ln(10)
         pdf.set_font("helvetica", 'B', 12)
-        pdf.cell(0, 10, "3. Visualizations", ln=1)
+        pdf.cell(0, 10, "4. Visualizations", ln=1)
         
         for plot in plots:
             if plot.exists():

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict
 from pathlib import Path
 import logging
 
@@ -13,6 +13,7 @@ from .models import (
     InterventionImpact,
     DisWeTResult,
 )
+from .uncertainty import CascadedUncertaintyFramework
 from .visualization import save_results
 
 # ============================ CONFIG ============================
@@ -54,6 +55,7 @@ class DisWeTEngine:
     def __init__(self, config: DisWeTConfig, logger: logging.Logger):
         self.config = config
         self.logger = logger
+        self.uncertainty_framework = CascadedUncertaintyFramework()
         np.random.seed(config.random_seed)
 
     # --------------------- VALIDATION ---------------------
@@ -190,6 +192,9 @@ class DisWeTEngine:
         result = merged[[]].copy()
         result["kWh_mean"] = final_mean
         result["kWh_std"] = final_std
+        result["T2M"] = merged["T2M"]
+        if "RH2M" in merged.columns:
+            result["RH2M"] = merged["RH2M"]
         result.index = pd.DatetimeIndex(merged["_dt_index"])
 
         hourly = HourlyEnergyResult(result)
@@ -210,6 +215,56 @@ class DisWeTEngine:
 
         if len(pre) < 100 or len(post) < 100:
             raise DisWeTError("Insufficient data for impact estimation")
+
+        # --- 1. Occupant Behavior Variance (OBV) ---
+        if "T2M" in df.columns:
+            pre_t2m = df.loc[df.index < self.config.intervention_date, "T2M"]
+            post_t2m = df.loc[df.index >= self.config.intervention_date, "T2M"]
+            
+            # Simple regression for Pre
+            slope_pre, intercept_pre, _, _, _ = stats.linregress(pre_t2m, pre)
+            residuals_pre = pre - (slope_pre * pre_t2m + intercept_pre)
+            variance_pre = np.var(residuals_pre)
+            
+            # Simple regression for Post
+            slope_post, intercept_post, _, _, _ = stats.linregress(post_t2m, post)
+            residuals_post = post - (slope_post * post_t2m + intercept_post)
+            variance_post = np.var(residuals_post)
+            
+            obv_std = np.sqrt(max(0, variance_post - variance_pre))
+            baseline_energy = pre.mean()
+            
+            self.uncertainty_framework.register_uncertainty(
+                name='occupant_behavior_variance',
+                stage=CascadedUncertaintyFramework.STAGE_MODEL,
+                category=CascadedUncertaintyFramework.CATEGORY_ALEATORY,
+                distribution='normal',
+                mean=0.0,
+                std=obv_std / baseline_energy if baseline_energy > 0 else 0.0
+            )
+
+        # --- 3. Technology Degradation Rate (TDR) ---
+        degradation_rate_mean = 0.008  # 0.8%/year
+        degradation_rate_std = 0.003   # 0.3%/year
+        
+        self.uncertainty_framework.register_uncertainty(
+            name='technology_degradation',
+            stage=CascadedUncertaintyFramework.STAGE_ECONOMIC,
+            category=CascadedUncertaintyFramework.CATEGORY_EPISTEMIC,
+            distribution='normal',
+            mean=degradation_rate_mean,
+            std=degradation_rate_std
+        )
+        
+        # --- 4. Anthropogenic Heat Feedback (AHF) ---
+        self.uncertainty_framework.register_uncertainty(
+            name='anthropogenic_heat_feedback',
+            stage=CascadedUncertaintyFramework.STAGE_MODEL,
+            category=CascadedUncertaintyFramework.CATEGORY_SCENARIO,
+            distribution='lognormal',
+            mean=0.0,
+            std=0.15  # 15% uncertainty
+        )
 
         reduction = 1 - post.mean() / pre.mean()
         
@@ -295,9 +350,13 @@ class DisWeTEngine:
         hourly = self.downscale_energy(energy, weather)
         impact = self.estimate_intervention_impact(hourly)
 
+        # Collect uncertainty parameters
+        uncertainty_params = [asdict(p) for p in self.uncertainty_framework.get_uncertainties()]
+
         result = DisWeTResult(
             hourly_energy=hourly,
             impact=impact,
+            uncertainty_params=uncertainty_params,
         )
         result.validate()
 

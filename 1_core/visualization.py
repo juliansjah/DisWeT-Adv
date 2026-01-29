@@ -38,6 +38,67 @@ def save_results(result: DisWeTResult, output_dir: Path, weather_df: pd.DataFram
     if weather_df is not None:
         _save_correlation_plot(result, weather_df, output_dir)
         _save_daily_profile(result, weather_df, output_dir)
+    
+    # 5. Save Monthly Distribution
+    _save_monthly_distribution(result, output_dir)
+
+def _save_monthly_distribution(result: DisWeTResult, output_dir: Path) -> None:
+    """
+    Plot Distribution of Monthly Energy Consumption.
+    1. Time Series Bar Plot of Monthly Totals.
+    2. Boxplot of Monthly Totals grouped by Month (Seasonality).
+    """
+    try:
+        df = result.hourly_energy.data
+        
+        # Resample to Monthly Totals
+        monthly_totals = df["kWh_mean"].resample("ME").sum()
+        
+        # Create a DataFrame for plotting
+        plot_df = pd.DataFrame({
+            "Month_Date": monthly_totals.index,
+            "Energy (kWh)": monthly_totals.values,
+            "Month": monthly_totals.index.strftime("%b"), # Jan, Feb...
+            "Month_Num": monthly_totals.index.month
+        })
+        
+        # Plot 1: Monthly Energy Time Series (Bar Plot)
+        plt.figure(figsize=(14, 7))
+        sns.barplot(data=plot_df, x="Month_Date", y="Energy (kWh)", color="#1f77b4")
+        
+        # Format X-axis to be readable
+        locs, labels = plt.xticks()
+        # If too many months, show fewer labels
+        if len(plot_df) > 24:
+            n = len(plot_df) // 12  # Show ~1 label per year
+            plt.xticks(locs[::n], [x.strftime("%Y-%m") for x in monthly_totals.index[::n]], rotation=45)
+        else:
+            plt.xticks(rotation=45)
+            
+        plt.title("Monthly Energy Consumption Time Series", fontsize=16, fontweight='bold', pad=15)
+        plt.xlabel("Month", fontsize=12)
+        plt.ylabel("Total Energy (kWh)", fontsize=12)
+        plt.grid(True, axis='y', alpha=0.3, linestyle='--')
+        plt.tight_layout()
+        plt.savefig(output_dir / "monthly_energy_timeseries.png", dpi=300, bbox_inches='tight')
+        plt.close()
+        
+        # Plot 2: Seasonality Boxplot (Distribution by Month)
+        # Only useful if we have > 12 months, but safe to plot anyway (will show single points if only 1 year)
+        plt.figure(figsize=(12, 6))
+        sns.boxplot(data=plot_df, x="Month", y="Energy (kWh)", hue="Month", legend=False, order=["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], palette="viridis")
+        sns.swarmplot(data=plot_df, x="Month", y="Energy (kWh)", order=["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], color=".25", size=4)
+        
+        plt.title("Distribution of Monthly Energy Consumption (Seasonality)", fontsize=16, fontweight='bold', pad=15)
+        plt.xlabel("Month", fontsize=12)
+        plt.ylabel("Total Energy (kWh)", fontsize=12)
+        plt.grid(True, axis='y', alpha=0.3, linestyle='--')
+        plt.tight_layout()
+        plt.savefig(output_dir / "monthly_energy_distribution_boxplot.png", dpi=300, bbox_inches='tight')
+        plt.close()
+        
+    except Exception as e:
+        print(f"Warning: Could not create monthly distribution plots: {e}")
 
 def _save_daily_profile(result: DisWeTResult, weather_df: pd.DataFrame, output_dir: Path) -> None:
     """
@@ -142,43 +203,70 @@ def _save_tables(result: DisWeTResult, output_dir: Path) -> None:
     # Impact Summary as CSV (single row)
     impact_dict = result.impact.to_dict()
     pd.DataFrame([impact_dict]).to_csv(output_dir / "impact_summary.csv", index=False)
+    
+    # Uncertainty Parameters as CSV
+    if hasattr(result, "uncertainty_params") and result.uncertainty_params:
+        pd.DataFrame(result.uncertainty_params).to_csv(output_dir / "uncertainty_params.csv", index=False)
 
 
 def _save_plots(result: DisWeTResult, output_dir: Path) -> None:
     """Generate and save visualization plots."""
     df = result.hourly_energy.data
     
-    # Setup plot style
-    sns.set_theme(style="whitegrid")
+    # Setup plot style for publication
+    sns.set_theme(style="whitegrid", context="paper", font_scale=1.2)
     
-    # Plot 1: Hourly Energy Time Series
-    plt.figure(figsize=(12, 6))
-    plt.plot(df.index, df["kWh_mean"], label="Mean Energy (kWh)", color="blue", alpha=0.7)
+    # Plot 1: Hourly Energy Time Series with Confidence Intervals
+    plt.figure(figsize=(14, 7))
+    
+    # Plot Mean
+    plt.plot(df.index, df["kWh_mean"], label="Mean Estimate (kWh)", color="#1f77b4", alpha=0.9, linewidth=1)
+    
+    # Plot Confidence Interval (Mean +/- Std)
     plt.fill_between(
         df.index, 
         df["kWh_mean"] - df["kWh_std"], 
         df["kWh_mean"] + df["kWh_std"], 
-        color="blue", 
-        alpha=0.2, 
-        label="Std Dev"
+        color="#1f77b4", 
+        alpha=0.3, 
+        label="Confidence Interval (±1σ)"
     )
-    plt.title("Estimated Hourly Energy Consumption")
-    plt.xlabel("Time")
-    plt.ylabel("Energy (kWh)")
-    plt.legend()
+    
+    # Add intervention line if available in future (placeholder logic)
+    # plt.axvline(intervention_date, color='red', linestyle='--', label='Intervention')
+
+    plt.title("Hourly Energy Consumption: Probabilistic Estimation", fontsize=16, fontweight='bold', pad=15)
+    plt.xlabel("Timeline", fontsize=12)
+    plt.ylabel("Energy Consumption (kWh)", fontsize=12)
+    plt.legend(loc="upper right", frameon=True)
+    plt.grid(True, alpha=0.3, linestyle='--')
     plt.tight_layout()
-    plt.savefig(output_dir / "hourly_energy_plot.png", dpi=300)
+    
+    # Save with high resolution
+    plt.savefig(output_dir / "hourly_energy_plot.png", dpi=300, bbox_inches='tight')
     plt.close()
     
     # Plot 2: Daily Aggregation
     daily = df["kWh_mean"].resample("D").sum()
-    plt.figure(figsize=(12, 6))
-    plt.plot(daily.index, daily, color="green")
-    plt.title("Daily Total Energy Consumption")
-    plt.xlabel("Date")
-    plt.ylabel("Total Energy (kWh)")
+    plt.figure(figsize=(14, 7))
+    plt.plot(daily.index, daily, color="#2ca02c", linewidth=1.5)
+    plt.title("Daily Total Energy Consumption", fontsize=16, fontweight='bold', pad=15)
+    plt.xlabel("Date", fontsize=12)
+    plt.ylabel("Total Energy (kWh/day)", fontsize=12)
+    plt.grid(True, alpha=0.3, linestyle='--')
     plt.tight_layout()
-    plt.savefig(output_dir / "daily_energy_plot.png", dpi=300)
+    plt.savefig(output_dir / "daily_energy_plot.png", dpi=300, bbox_inches='tight')
+    plt.close()
+
+    # Plot 3: Distribution of Hourly Energy (Histogram + KDE)
+    plt.figure(figsize=(10, 6))
+    sns.histplot(df["kWh_mean"], kde=True, color="#e377c2", bins=30, alpha=0.6)
+    plt.title("Distribution of Hourly Energy Consumption", fontsize=16, fontweight='bold', pad=15)
+    plt.xlabel("Energy Consumption (kWh)", fontsize=12)
+    plt.ylabel("Frequency", fontsize=12)
+    plt.grid(True, alpha=0.3, linestyle='--')
+    plt.tight_layout()
+    plt.savefig(output_dir / "energy_distribution_plot.png", dpi=300, bbox_inches='tight')
     plt.close()
 
 

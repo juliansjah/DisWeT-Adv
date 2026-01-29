@@ -12,6 +12,7 @@ diswet/analysis/sensitivity.py
 diswet/core/__init__.py
 diswet/core/diswet_engine.py
 diswet/core/models.py
+diswet/core/uncertainty.py
 diswet/core/visualization.py
 diswet/io/__init__.py
 diswet/io/edge.py

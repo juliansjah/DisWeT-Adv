@@ -200,6 +200,10 @@ def _save_tables(result: DisWeTResult, output_dir: Path) -> None:
     # Impact Summary as CSV (single row)
     impact_dict = result.impact.to_dict()
     pd.DataFrame([impact_dict]).to_csv(output_dir / "impact_summary.csv", index=False)
+    
+    # Uncertainty Parameters as CSV
+    if hasattr(result, "uncertainty_params") and result.uncertainty_params:
+        pd.DataFrame(result.uncertainty_params).to_csv(output_dir / "uncertainty_params.csv", index=False)
 
 
 def _save_plots(result: DisWeTResult, output_dir: Path) -> None:

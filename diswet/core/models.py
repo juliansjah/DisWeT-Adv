@@ -8,7 +8,7 @@ engine, analysis, and reporting layers.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import pandas as pd
@@ -104,6 +104,7 @@ class DisWeTResult:
 
     hourly_energy: HourlyEnergyResult
     impact: InterventionImpact
+    uncertainty_params: list[dict] = field(default_factory=list)
 
     def validate(self) -> None:
         self.hourly_energy.validate()
@@ -117,6 +118,7 @@ class DisWeTResult:
         return {
             "hourly_energy": self.hourly_energy.to_dict(),
             "impact": self.impact.to_dict(),
+            "uncertainty_params": self.uncertainty_params,
         }
 
     def to_json(self, *, indent: int = 2) -> str:

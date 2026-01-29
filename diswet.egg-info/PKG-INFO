@@ -226,60 +226,36 @@ DisWeT menghasilkan output visual dan tabular yang siap untuk publikasi ilmiah:
 *   **Fail-Fast Validation**: Sistem akan menolak input yang tidak valid (misal: struktur kolom salah, gap data terlalu besar) di awal proses.
 *   **Separation of Concerns**: Logika inti (Core) terpisah dari I/O dan CLI.
 
-### 4.3. Alur Proses
-1.  **Input**: Energi Bulanan + Cuaca Jam-an.
-2.  **Preprocessing**: QC Data, Gap Detection, & Interpolasi.
-3.  **Core Engine**:
-    *   Matching pola cuaca dengan periode tagihan.
-    *   Estimasi profil beban dasar (baseload).
-    *   Injeksi variabilitas suhu (Temperature Effect).
-    *   Simulasi Monte Carlo (Noise Injection).
-4.  **Calibration**: Normalisasi hasil agar jumlah jam-an = total bulanan.
-5.  **Impact Calculation**:
-    *   Menghitung rasio penghematan.
-    *   **Estimasi Dampak Luas**: Konversi ke CO2 Avoided (kg) dan Penghematan Biaya (IDR).
-6.  **Output**: Profil beban jam-an probabilistik & Laporan PDF.
-
 ---
 
-## 5. Protokol Validasi, Verifikasi, dan Kalibrasi
+## 5. Protokol Pengujian, Validasi, dan Kalibrasi
 
-### 5.1. Pengujian (Testing)
-*   **Metode**: Pengujian dilakukan secara otomatis menggunakan framework **pytest**, mencakup:
-    *   *Unit Testing*: Menguji fungsi individual (misal: fungsi kalibrasi, fungsi pembacaan file).
-    *   *Integration Testing*: Menguji alur kerja penuh dari input hingga output laporan.
-*   **Standar**: Mengacu pada prinsip *Test-Driven Development (TDD)* dengan target Code Coverage > 90% (sesuai konfigurasi `pyproject.toml`).
-*   **Kriteria Hasil Pengujian**:
-    *   Status **PASS** pada seluruh test case.
-    *   Tidak ada *Runtime Error*, *Deprecation Warning*, atau *Memory Leak*.
-    *   Waktu eksekusi yang wajar (performance check).
+DisWeT menerapkan standar ketat untuk menjamin keandalan hasil analisis.
 
-### 5.2. Validasi (Validation)
-*   **Proses**: Dilakukan validasi berlapis (multi-layer validation):
-    1.  *Input Validation*: Memastikan format file dan kolom sesuai skema.
-    2.  *Quality Control (QC)*: Memeriksa integritas data meteorologis.
-*   **Dasar Penentuan Validitas**:
-    *   **Scientific Limits**: Variabel cuaca harus berada dalam batas fisika (Suhu: -50°C s.d +60°C).
-    *   **Statistical Significance**: Hasil analisis dampak hanya dianggap valid jika P-value < 0.05 (signifikan).
-*   **Kriteria Validitas**:
-    *   Data Hilang (Missing Values) < 5% dari total dataset.
-    *   Error/Outlier Fisik = 0 (Data outlier wajib dibersihkan/diimputasi).
-    *   Konsistensi Temporal terjamin (tidak ada lonjakan/spike > 5°C/jam tanpa peringatan).
+### 5.1. Protokol Pengujian (Testing)
+Pengujian perangkat lunak dilakukan untuk memastikan fungsionalitas kode bebas error.
+*   **Metoda**: Automated Unit Testing & Integration Testing menggunakan framework `pytest`.
+*   **Standar**: Coverage mencakup seluruh fungsi kritis (Core Engine, I/O, Models).
+*   **Kriteria Keberhasilan**: 
+    *   100% Tests Passed (Semua unit test harus lulus).
+    *   Tidak ada *deprecation warnings* dari library pihak ketiga.
+    *   Struktur data output (JSON/CSV) valid sesuai skema.
 
-### 5.3. Kalibrasi (Calibration)
-*   **Metode**: **Mass Balance Calibration** (Konservasi Energi).
-*   **Standar**: Hukum Kekekalan Energi. Total energi hasil downscaling (resolusi jam) harus sama persis dengan total energi input (resolusi bulan).
-    $$ \sum_{t=1}^{n} E_{hourly}(t) = E_{monthly} $$
-*   **Kriteria Hasil Kalibrasi**:
-    *   **Zero Error Policy**: Selisih (residu) antara total simulasi dan tagihan asli wajib **0.00%**.
-    *   Jika terdeteksi selisih > 1e-6 kWh (floating point tolerance), sistem akan membatalkan proses dan melaporkan kegagalan kalibrasi.
+### 5.2. Protokol Validasi (Validation)
+Validasi data dan model dilakukan untuk memastikan hasil analisis masuk akal secara fisik dan statistik.
+*   **Dasar Validasi**: Prinsip Fisika Bangunan dan Statistik Inferensial.
+*   **Proses**:
+    1.  **Validasi Input**: Pengecekan rentang fisik (Physical Range Check) pada data cuaca (misal: suhu -50°C s.d +60°C).
+    2.  **Validasi Statistik**: Uji normalitas (Shapiro-Wilk) dan deteksi outlier (Z-score > 3).
+    3.  **Uji Signifikansi**: Menggunakan *Independent t-test* atau *Mann-Whitney U Test* untuk memvalidasi signifikansi dampak intervensi (p-value < 0.05).
+*   **Dasar Penentuan Validitas**: 
+    *   Data cuaca dengan *gap* > 24 jam ditandai sebagai *Critical Risk*.
+    *   Hasil dampak dinyatakan valid hanya jika uji statistik menunjukkan signifikansi (p < 0.05).
 
----
-
-## 6. Lisensi & Kontribusi
-
-**Lisensi**:  
-**Kontribusi**: Pull request sangat diterima. Pastikan menjalankan `pytest` sebelum submit.
-
----
-*Dikembangkan sebagai pendukung program RIIM-10 BRIN 2026-2028*
+### 5.3. Protokol Kalibrasi (Calibration)
+Kalibrasi dilakukan untuk menjamin konsistensi antara model simulasi dan data tagihan riil.
+*   **Metoda**: *Mass Balance Calibration* (Kalibrasi Keseimbangan Massa).
+*   **Standar**: Prinsip Konservasi Energi ($\sum E_{hourly} = E_{monthly}$).
+*   **Kriteria Hasil**:
+    *   **Error Agregasi**: Wajib **0.00%**. Total energi hasil downscaling jam-an harus sama persis dengan total tagihan bulanan.
+    *   Setiap penyimpangan > 0.01% dianggap sebagai kegagalan kalibrasi dan akan membatalkan proses analisis.

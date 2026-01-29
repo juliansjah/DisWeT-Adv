@@ -12,7 +12,7 @@ if str(project_root) not in sys.path:
 try:
     import check_weather
     from diswet.core.diswet_engine import DisWeTConfig, DisWeTEngine
-    from diswet.analysis.sensitivity import SensitivityAnalyzer
+    from diswet.analysis.sensitivity import SensitivityAnalyzer, UncertaintyVisualization
     from diswet.reporting.pdf_report import generate_report
 except ImportError:
     # If package is not installed, try to use local diswet folder
@@ -20,7 +20,7 @@ except ImportError:
     try:
         import check_weather
         from diswet.core.diswet_engine import DisWeTConfig, DisWeTEngine
-        from diswet.analysis.sensitivity import SensitivityAnalyzer
+        from diswet.analysis.sensitivity import SensitivityAnalyzer, UncertaintyVisualization
         from diswet.reporting.pdf_report import generate_report
     except ImportError as e:
         print(f"CRITICAL: Could not import DisWeT modules. {e}")
@@ -146,6 +146,20 @@ def main():
             analyzer = SensitivityAnalyzer(engine)
             # Test sensitivity to +1.0 degree Celsius temperature increase
             sensitivity_result = analyzer.run(weather, energy, parameter="T2M", delta=1.0)
+        
+        print("\n--- Phase 2b: Uncertainty Visualization ---")
+        try:
+            viz = UncertaintyVisualization(engine)
+            param_deltas = {}
+            if "T2M" in weather.columns:
+                param_deltas["T2M"] = 1.0
+            if "RH2M" in weather.columns:
+                param_deltas["RH2M"] = 5.0
+            if param_deltas:
+                out_pdf = results_dir / "uncertainty_decomposition.pdf"
+                viz.plot_tornado_chart(weather, energy, param_deltas, out_pdf)
+        except Exception as e:
+            logger.warning(f"Could not generate tornado chart: {e}")
         
         print("\n--- Phase 3: Automated Reporting ---")
         if generate_report:
