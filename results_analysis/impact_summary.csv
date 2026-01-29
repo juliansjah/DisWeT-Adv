@@ -1,0 +1,2 @@
+reduction_ratio,pre_mean,post_mean,co2_avoided_kg,cost_savings,p_value,test_type,is_significant,confidence_interval
+0.4341553416315883,921.0948514723887,521.1966015562966,17526388.586862557,29103877691.31073,0.0,Mann-Whitney U,True,"(398.6742599732681, 401.122239858916)"
