@@ -99,6 +99,7 @@ def test_nonexistent_file():
         read_weather_csv(Path("does_not_exist.csv"))
 
 
+@pytest.mark.filterwarnings("ignore:Could not infer format")
 def test_index_not_datetime(tmp_path: Path):
     path = tmp_path / "weather_no_dt.csv"
     df = pd.DataFrame({"idx": [1, 2, 3], "T2M": [1, 2, 3]})

@@ -30,6 +30,8 @@ class HourlyEnergyResult:
     """
 
     data: pd.DataFrame
+    calibration_factors: pd.Series | None = None  # Added for sensitivity analysis consistency
+    temperature_mean: float | None = None         # Added for sensitivity analysis (reference temp)
 
     def validate(self) -> None:
         required = {"kWh_mean", "kWh_std"}

@@ -7,7 +7,7 @@ def test_downscale_energy_monte_carlo():
     # Setup weather (hourly) - Jan 2020 has 744 hours
     idx_weather = pd.date_range("2020-01-01", periods=744, freq="h") 
     weather = pd.DataFrame({
-        "T2M": [25.0] * 744,
+        "T2M": [25.0 + i*0.01 for i in range(744)],
     }, index=idx_weather)
     
     # Setup energy (monthly)

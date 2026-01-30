@@ -10,7 +10,7 @@ def test_estimate_intervention_impact():
     intervention_date = idx[120]
     
     data = pd.DataFrame({
-        "kWh_mean": [10.0]*120 + [8.0]*120, # 20% reduction
+        "kWh_mean": [10.0 + (i%2 - 0.5)*0.02 for i in range(120)] + [8.0 + (i%2 - 0.5)*0.02 for i in range(120)], # 20% reduction with variation
         "kWh_std": [0.1]*240
     }, index=idx)
     

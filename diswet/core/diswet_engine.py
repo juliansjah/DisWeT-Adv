@@ -78,6 +78,9 @@ class DisWeTEngine:
         self,
         monthly_energy: pd.DataFrame,
         hourly_weather: pd.DataFrame,
+        calibration_factors: pd.Series | None = None,
+        reference_temp_mean: float | None = None,
+        suppress_warnings: bool = False,
     ) -> HourlyEnergyResult:
 
         self.validate_dataframe(monthly_energy, ("kWh",))
@@ -96,7 +99,7 @@ class DisWeTEngine:
         missing_mask = (weather["T2M"] < PHYSICAL_MIN) | (weather["T2M"] > PHYSICAL_MAX) | (weather["T2M"].isna())
         missing_count = missing_mask.sum()
         
-        if missing_count > 0:
+        if missing_count > 0 and not suppress_warnings:
             missing_pct = (missing_count / len(weather)) * 100
             
             # Check for large gaps (e.g. > 24 hours consecutive missing)
@@ -127,7 +130,7 @@ class DisWeTEngine:
             outliers = z_scores > 3
             outlier_count = np.sum(outliers)
             
-            if outlier_count > 0:
+            if outlier_count > 0 and not suppress_warnings:
                 self.logger.warning(
                     f"Statistical Outlier Alert: Found {outlier_count} data points with Z-score > 3. "
                     "These are physically possible but statistically extreme. Kept for analysis."
@@ -154,7 +157,12 @@ class DisWeTEngine:
         base = merged["kWh"] / merged.groupby("month")["kWh"].transform("count")
         
         # Calculate temp effect with clean data
-        temp_effect = 0.02 * (merged["T2M"] - merged["T2M"].mean())
+        if reference_temp_mean is not None:
+            t_mean = reference_temp_mean
+        else:
+            t_mean = merged["T2M"].mean()
+
+        temp_effect = 0.02 * (merged["T2M"] - t_mean)
 
         samples = []
         for _ in range(self.config.monte_carlo_iter):
@@ -181,9 +189,14 @@ class DisWeTEngine:
         # Calculate sum of simulated hourly energy per month
         monthly_sim_sum = temp_df.groupby("month")["raw_mean"].transform("sum")
         
-        # Calculate scaling factor (target / simulated_sum)
-        # Avoid division by zero
-        scaling_factor = temp_df["target_total"] / monthly_sim_sum.replace(0, 1)
+        if calibration_factors is not None:
+            # Use provided calibration factors (Sensitivity/Prediction Mode)
+            scaling_factor = calibration_factors
+            # Ensure alignment is handled by caller or index
+        else:
+            # Calculate scaling factor (target / simulated_sum) (Calibration Mode)
+            # Avoid division by zero
+            scaling_factor = temp_df["target_total"] / monthly_sim_sum.replace(0, 1)
         
         # Apply scaling
         final_mean = raw_mean * scaling_factor
@@ -197,7 +210,11 @@ class DisWeTEngine:
             result["RH2M"] = merged["RH2M"]
         result.index = pd.DatetimeIndex(merged["_dt_index"])
 
-        hourly = HourlyEnergyResult(result)
+        hourly = HourlyEnergyResult(
+            result, 
+            calibration_factors=scaling_factor,
+            temperature_mean=t_mean
+        )
         hourly.validate()
 
         return hourly
@@ -340,6 +357,10 @@ class DisWeTEngine:
         self,
         weather: pd.DataFrame,
         energy: pd.DataFrame,
+        calibration_factors: pd.Series | None = None,
+        reference_temp_mean: float | None = None,
+        suppress_warnings: bool = False,
+        save_results: bool = True,
     ) -> DisWeTResult:
         """
         Execute full DisWeT pipeline.
@@ -347,7 +368,13 @@ class DisWeTEngine:
 
         self.logger.info("Running DisWeT Engine")
 
-        hourly = self.downscale_energy(energy, weather)
+        hourly = self.downscale_energy(
+            energy, 
+            weather, 
+            calibration_factors=calibration_factors,
+            reference_temp_mean=reference_temp_mean,
+            suppress_warnings=suppress_warnings
+        )
         impact = self.estimate_intervention_impact(hourly)
 
         # Collect uncertainty parameters
@@ -360,11 +387,13 @@ class DisWeTEngine:
         )
         result.validate()
 
-        if self.config.results_dir:
+        if self.config.results_dir and save_results:
             self.logger.info(f"Saving results to {self.config.results_dir}")
             try:
                 # Pass weather dataframe for correlation plotting
-                save_results(result, self.config.results_dir, weather_df=weather)
+                save_results_func = globals().get('save_results')
+                if save_results_func:
+                    save_results_func(result, self.config.results_dir, weather_df=weather)
             except Exception as e:
                 self.logger.error(f"Failed to save results: {e}")
 

@@ -4,6 +4,10 @@ import logging
 from pathlib import Path
 import sys
 
+# Suppress verbose matplotlib logs
+logging.getLogger('matplotlib').setLevel(logging.WARNING)
+logging.getLogger('matplotlib.category').setLevel(logging.WARNING)
+
 # Add project root to path to allow imports
 project_root = Path(__file__).parent.absolute()
 if str(project_root) not in sys.path:
@@ -12,16 +16,20 @@ if str(project_root) not in sys.path:
 try:
     import check_weather
     from diswet.core.diswet_engine import DisWeTConfig, DisWeTEngine
-    from diswet.analysis.sensitivity import SensitivityAnalyzer, UncertaintyVisualization
+    from diswet.analysis.sensitivity import SensitivityAnalyzer
+    from diswet.core.visualization import plot_tornado_chart
     from diswet.reporting.pdf_report import generate_report
+    from diswet.io.readers import load_weather_data, load_energy_data
 except ImportError:
     # If package is not installed, try to use local diswet folder
     sys.path.append(str(project_root))
     try:
         import check_weather
         from diswet.core.diswet_engine import DisWeTConfig, DisWeTEngine
-        from diswet.analysis.sensitivity import SensitivityAnalyzer, UncertaintyVisualization
+        from diswet.analysis.sensitivity import SensitivityAnalyzer
+        from diswet.core.visualization import plot_tornado_chart
         from diswet.reporting.pdf_report import generate_report
+        from diswet.io.readers import load_weather_data, load_energy_data
     except ImportError as e:
         print(f"CRITICAL: Could not import DisWeT modules. {e}")
         sys.exit(1)
@@ -30,36 +38,23 @@ def load_and_process_data():
     print("Loading data...")
     
     # 1. Load Weather Data
-    weather_path = project_root / "Input Data Cuaca 2006_2025.xlsx"
-    print(f"Reading {weather_path}...")
-    weather_df = pd.read_excel(weather_path)
+    # Prioritize Fixed data if available
+    weather_path_fixed = project_root / "Input Data Cuaca 2006_2025_Fixed.xlsx"
+    weather_path_orig = project_root / "Input Data Cuaca 2006_2025.xlsx"
     
-    # Create datetime index for weather
-    weather_df['datetime'] = pd.to_datetime(
-        weather_df[['YEAR', 'MO', 'DY', 'HR']].rename(
-            columns={'YEAR': 'year', 'MO': 'month', 'DY': 'day', 'HR': 'hour'}
-        )
-    )
-    weather_df.set_index('datetime', inplace=True)
-    
-    # Handle column renaming (Indonesian -> Standard DisWeT)
-    if 'suhu_jam' in weather_df.columns and 'T2M' not in weather_df.columns:
-        print("Mapping 'suhu_jam' to 'T2M'...")
-        weather_df.rename(columns={'suhu_jam': 'T2M'}, inplace=True)
+    if weather_path_fixed.exists():
+        weather_path = weather_path_fixed
+        print(f"Reading FIXED weather data: {weather_path}...")
+    else:
+        weather_path = weather_path_orig
+        print(f"Reading original weather data: {weather_path}...")
         
-    # Ensure T2M exists
-    if 'T2M' not in weather_df.columns:
-        raise ValueError(f"Weather data missing 'T2M' column. Available columns: {list(weather_df.columns)}")
-    
-    # Clean weather data (handle missing values like -999)
-    # NOTE: We DO NOT interpolate here anymore. The Engine handles interpolation 
-    # and performs Gap Checks on raw data.
-    print("Cleaning weather data (removing -999 values)...")
-    cols_to_clean = ['T2M', 'RH2M']
-    for col in cols_to_clean:
-        if col in weather_df.columns:
-            # Replace values < -100 with NaN
-            weather_df[col] = weather_df[col].where(weather_df[col] > -100, float('nan'))
+    # Use robust loader from diswet.io
+    try:
+        weather_df = load_weather_data(weather_path)
+    except Exception as e:
+        print(f"ERROR loading weather data: {e}")
+        sys.exit(1)
             
     print(f"Weather data loaded: {len(weather_df)} rows")
 
@@ -67,39 +62,32 @@ def load_and_process_data():
     energy_path = project_root / "Input Data Konsumsi 2006_2025.xlsx"
     fallback_path = project_root / "Input_Data_Konsumsi_CORRECTED.xlsx"
     
-    print(f"Reading {energy_path}...")
-    energy_df = pd.read_excel(energy_path)
+    target_energy_path = energy_path
+    if not energy_path.exists() and fallback_path.exists():
+        target_energy_path = fallback_path
+        print(f"Using fallback energy file: {target_energy_path}...")
     
-    # Check if this is actually a weather file (common user error)
-    if 'Tahun' not in energy_df.columns and 'YEAR' in energy_df.columns:
-        print(f"WARNING: {energy_path.name} appears to be a weather file (contains 'YEAR' but not 'Tahun').")
-        
-        if fallback_path.exists():
-            print(f"Attempting to use corrected file: {fallback_path.name}...")
-            energy_df = pd.read_excel(fallback_path)
+    print(f"Reading {target_energy_path}...")
+    
+    try:
+        energy_df = load_energy_data(target_energy_path)
+    except Exception as e:
+        # Fallback logic if first attempt fails (e.g. invalid format)
+        if target_energy_path == energy_path and fallback_path.exists():
+             print(f"First attempt failed. Trying fallback: {fallback_path}...")
+             try:
+                 energy_df = load_energy_data(fallback_path)
+             except Exception as e2:
+                 print(f"ERROR loading energy data: {e2}")
+                 sys.exit(1)
         else:
-            raise ValueError(f"File {energy_path.name} is invalid (looks like weather data) and no corrected file found.")
-
-    # Create datetime index for energy (monthly start)
-    energy_df['day'] = 1
-    energy_df['datetime'] = pd.to_datetime(
-        energy_df[['Tahun', 'MO', 'day']].rename(
-            columns={'Tahun': 'year', 'MO': 'month'}
-        )
-    )
-    energy_df.set_index('datetime', inplace=True)
-    
-    # Rename kWh column
-    if 'kWh PLN' in energy_df.columns:
-        energy_df.rename(columns={'kWh PLN': 'kWh'}, inplace=True)
-    
-    if 'kWh' not in energy_df.columns:
-        raise ValueError("Energy data missing 'kWh' (or 'kWh PLN') column")
+             print(f"ERROR loading energy data: {e}")
+             sys.exit(1)
         
     print(f"Energy data loaded: {len(energy_df)} rows")
     print(f"Energy Date Range: {energy_df.index.min()} to {energy_df.index.max()}")
     
-    return weather_df, energy_df
+    return weather_df, energy_df, weather_path
 
 def main():
     # Setup logging
@@ -107,7 +95,7 @@ def main():
     logger = logging.getLogger("DisWeT-Run")
     
     try:
-        weather, energy = load_and_process_data()
+        weather, energy, weather_path = load_and_process_data()
         
         # Configuration
         intervention_date = pd.Timestamp("2020-03-01") 
@@ -119,7 +107,6 @@ def main():
         qc_dir = results_dir / "qc"
         qc_dir.mkdir(exist_ok=True)
         
-        weather_path = project_root / "Input Data Cuaca 2006_2025.xlsx"
         print(f"Running QC on {weather_path}...")
         check_weather.check_weather_data(str(weather_path), str(qc_dir))
         
@@ -145,19 +132,25 @@ def main():
         if SensitivityAnalyzer:
             analyzer = SensitivityAnalyzer(engine)
             # Test sensitivity to +1.0 degree Celsius temperature increase
-            sensitivity_result = analyzer.run(weather, energy, parameter="T2M", delta=1.0)
+            sensitivity_result = analyzer.run(weather, energy, parameter="T2M", delta=1.0, baseline_result=result)
         
         print("\n--- Phase 2b: Uncertainty Visualization ---")
         try:
-            viz = UncertaintyVisualization(engine)
             param_deltas = {}
             if "T2M" in weather.columns:
                 param_deltas["T2M"] = 1.0
             if "RH2M" in weather.columns:
                 param_deltas["RH2M"] = 5.0
-            if param_deltas:
+                
+            if param_deltas and SensitivityAnalyzer:
+                # 1. Calculate sensitivity data
+                analyzer = SensitivityAnalyzer(engine)
+                tornado_data = analyzer.run_tornado_analysis(weather, energy, param_deltas, baseline_result=result)
+                
+                # 2. Plot Tornado Chart
                 out_pdf = results_dir / "uncertainty_decomposition.pdf"
-                viz.plot_tornado_chart(weather, energy, param_deltas, out_pdf)
+                plot_tornado_chart(tornado_data, out_pdf)
+                print(f"Tornado chart saved to {out_pdf}")
         except Exception as e:
             logger.warning(f"Could not generate tornado chart: {e}")
         

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import argparse
 import logging
+import sys
 from pathlib import Path
 
 import pandas as pd
 
 from diswet.core import DisWeTConfig, DisWeTEngine
 from diswet.io import write_result_to_json
+from diswet.io.readers import load_weather_data, load_energy_data
 
 # ============================ LOGGING ============================
 
@@ -86,21 +88,6 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-# ============================ LOADERS ============================
-
-
-def load_csv(path: Path) -> pd.DataFrame:
-    if not path.exists():
-        raise FileNotFoundError(f"File not found: {path}")
-
-    df = pd.read_csv(path, index_col=0, parse_dates=True)
-
-    if df.empty:
-        raise ValueError(f"CSV is empty: {path}")
-
-    return df
-
-
 # ============================ COMMANDS ============================
 
 
@@ -109,8 +96,12 @@ def run_command(args: argparse.Namespace) -> None:
 
     logger.info("Loading input data")
 
-    weather = load_csv(args.weather)
-    energy = load_csv(args.energy)
+    try:
+        weather = load_weather_data(args.weather)
+        energy = load_energy_data(args.energy)
+    except Exception as e:
+        logger.error(f"Failed to load data: {e}")
+        sys.exit(1)
 
     config = DisWeTConfig(
         intervention_date=pd.Timestamp(args.intervention_date),

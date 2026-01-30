@@ -37,7 +37,7 @@ Dirancang khusus untuk mengukur dampak intervensi (Pre vs Post):
 ### 5. 📊 Automated Reporting & Sensitivity Analysis
 Platform analisis lengkap yang siap untuk publikasi:
 *   **All-in-One PDF Report**: Secara otomatis menggabungkan hasil Quality Control (QC) dan Analisis Dampak menjadi satu laporan profesional.
-*   **Sensitivity Analysis**: Menguji ketahanan hasil terhadap perubahan parameter (misal: kenaikan suhu), memberikan wawasan tentang stabilitas model.
+*   **Sensitivity Analysis & Tornado Chart**: Menguji ketahanan hasil terhadap perubahan parameter dan memvisualisasikan dekomposisi ketidakpastian menggunakan Tornado Chart.
 
 ### 6. ⚡ Real-time Edge Ingestion
 Dukungan penuh untuk integrasi perangkat keras IoT:
@@ -60,30 +60,42 @@ Disarankan menggunakan mode editable agar setiap perubahan kode langsung terdete
 git clone <repository-url>
 cd diswet
 pip install -e .
-pip install paho-mqtt  # Untuk fitur Edge/Real-time
+pip install paho-mqtt fpdf2 scipy pandas seaborn matplotlib pytest openpyxl # Instalasi dependensi lengkap
 ```
 
 ---
 
 ## 2. Penggunaan (Workflow)
 
+Workflow utama DisWeT terdiri dari:
+*   **Langkah 1**: Quality Control Data Cuaca (dan Perbaikan Otomatis)
+*   **Langkah 2**: Menjalankan Analisis
+*   **Langkah 3**: Verifikasi Kalibrasi
+*   **Langkah 4**: Integrasi Edge Device (Real-time Data)
+
 ### Langkah 1: Quality Control Data Cuaca
 Sebelum menjalankan simulasi, periksa kualitas data cuaca Anda menggunakan tool QC bawaan.
 
 ```bash
-python3 check_weather.py Input_Data_Cuaca.xlsx
+python3 check_weather.py "Input Data Cuaca 2006_2025.xlsx"
 ```
 *Output: Laporan statistik dan grafik distribusi di folder `qc_output/`.*
 
+**Jika ditemukan anomali (misal nilai -999 atau outlier ekstrem), jalankan perbaikan otomatis:**
+```bash
+python3 fix_weather_data.py "Input Data Cuaca 2006_2025.xlsx"
+```
+*Output: File baru `Input Data Cuaca 2006_2025_Fixed.xlsx` yang bersih dan siap dianalisis.*
+
 ### Langkah 2: Menjalankan Analisis
-Jalankan engine utama untuk melakukan downscaling dan estimasi dampak.
+Jalankan engine utama. Sistem akan otomatis mendeteksi file `_Fixed.xlsx` jika tersedia.
 
 ```bash
 python3 run_analysis.py
 ```
 Atau menggunakan CLI:
 ```bash
-diswet run \
+python3 -m diswet.cli run \
   --weather data/weather_hourly.csv \
   --energy data/energy_monthly.csv \
   --intervention-date 2020-01-01 \
@@ -99,6 +111,8 @@ python3 verify_calibration.py
 
 ### Langkah 4: Integrasi Edge Device (Real-time Data)
 DisWeT mendukung ingest data langsung dari perangkat edge (sensor IoT/Smart Meter) melalui protokol MQTT.
+
+> **Catatan:** Langkah ini bersifat **opsional**. Jika tidak ada perangkat edge yang terhubung, Anda dapat melewati langkah ini.
 
 1.  Jalankan layanan Ingestion:
     ```bash
@@ -195,6 +209,7 @@ DisWeT menghasilkan output visual dan tabular yang siap untuk publikasi ilmiah:
 *   **Correlation Plots**: Scatter plot dengan garis regresi untuk memvalidasi hubungan fisik antara Suhu Luar (T2M) dan Konsumsi Energi.
 *   **Energy Distribution & Seasonality**: Boxplot bulanan dan distribusi konsumsi untuk analisis musiman yang mendalam.
 *   **QC PDF Report**: Laporan terpisah yang mendokumentasikan kualitas data input (missing values, spikes, physical limits) sebagai bukti validitas data.
+*   **Tornado Chart**: Visualisasi sensitivitas yang memetakan dampak perubahan parameter (suhu, kelembaban) terhadap hasil penghematan energi.
 *   **Impact Summary Table**: Tabel kuantitatif yang merinci *Reduction Ratio*, *CO2 Avoided*, dan *Cost Savings* dengan presisi tinggi.
 
 ### 4.3. Prinsip Desain
@@ -211,6 +226,10 @@ DisWeT menerapkan standar ketat untuk menjamin keandalan hasil analisis.
 ### 5.1. Protokol Pengujian (Testing)
 Pengujian perangkat lunak dilakukan untuk memastikan fungsionalitas kode bebas error.
 *   **Metoda**: Automated Unit Testing & Integration Testing menggunakan framework `pytest`.
+*   **Cara Menjalankan**:
+    ```bash
+    python3 -m pytest 6_tests
+    ```
 *   **Standar**: Coverage mencakup seluruh fungsi kritis (Core Engine, I/O, Models).
 *   **Kriteria Keberhasilan**: 
     *   100% Tests Passed (Semua unit test harus lulus).
@@ -235,3 +254,42 @@ Kalibrasi dilakukan untuk menjamin konsistensi antara model simulasi dan data ta
 *   **Kriteria Hasil**:
     *   **Error Agregasi**: Wajib **0.00%**. Total energi hasil downscaling jam-an harus sama persis dengan total tagihan bulanan.
     *   Setiap penyimpangan > 0.01% dianggap sebagai kegagalan kalibrasi dan akan membatalkan proses analisis.
+
+---
+
+## 6. Troubleshooting & Interpretasi Pesan Error
+
+Berikut adalah penjelasan mengenai pesan error/warning yang mungkin muncul saat menjalankan `run_analysis.py` atau `check_weather.py`:
+
+### 6.1. Critical Data Quality (Gap > 24h)
+**Pesan:** `CRITICAL DATA QUALITY: Found gap of 72 consecutive hours. Interpolation over >24h introduces significant uncertainty.`
+
+*   **Penyebab**: Ditemukan data kosong (NaN) atau tidak valid (misal: -999, atau di luar rentang -50°C s.d +60°C) selama lebih dari 24 jam berturut-turut.
+*   **Implikasi**: Engine akan tetap berjalan menggunakan interpolasi linear/time-based untuk mengisi kekosongan tersebut. Namun, akurasi hasil pada periode tersebut akan berkurang.
+*   **Solusi**: Periksa file Excel input (misal: `Input Data Cuaca 2006_2025.xlsx`) pada tanggal yang ditunjukkan di laporan QC. Cari nilai `-999` atau sel kosong, dan jika memungkinkan, ganti dengan data riil dari sumber lain.
+
+### 6.2. Statistical Outlier Alert
+**Pesan:** `Statistical Outlier Alert: Found 523 data points with Z-score > 3.`
+
+*   **Arti**: Ditemukan nilai suhu yang secara statistik "ekstrem" (menyimpang jauh dari rata-rata), namun masih dalam batas fisika yang wajar.
+*   **Tindakan**: Tidak perlu tindakan khusus jika data tersebut memang merefleksikan gelombang panas (heatwave) atau kondisi ekstrem nyata. Sistem tetap menggunakan data ini.
+
+### 6.3. Matplotlib Info Messages
+**Pesan:** `INFO:matplotlib.category:Using categorical units to plot a list of strings...`
+
+*   **Arti**: Ini adalah pesan informasi (bukan error) dari library visualisasi yang mendeteksi bahwa sumbu X grafik (misal: nama bulan) diperlakukan sebagai kategori.
+*   **Tindakan**: Abaikan pesan ini. Grafik tetap akan ter-generate dengan benar. (Note: Pada versi terbaru, log ini telah disembunyikan secara otomatis).
+
+### 6.4. Solusi Otomatis (Auto-Fix Tool)
+Jika Anda mengalami masalah **Critical Data Quality** (gap data atau nilai -999), telah disediakan tool otomatis untuk memperbaikinya.
+
+**Cara Menggunakan:**
+1.  Jalankan script perbaikan:
+    ```bash
+    python3 fix_weather_data.py "Input Data Cuaca 2006_2025.xlsx"
+    ```
+2.  Script akan otomatis:
+    *   Mendeteksi nilai error (misal: -999).
+    *   Menggantinya dengan interpolasi linear yang valid.
+    *   Menyimpan file baru dengan akhiran `_Fixed.xlsx` (misal: `Input Data Cuaca 2006_2025_Fixed.xlsx`).
+3.  Gunakan file `_Fixed.xlsx` tersebut untuk analisis selanjutnya.

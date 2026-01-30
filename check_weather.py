@@ -5,150 +5,54 @@ import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 from pathlib import Path
-from fpdf import FPDF
-from fpdf.enums import XPos, YPos
+
+# Add project root to path to allow imports
+project_root = Path(__file__).parent.absolute()
+if str(project_root) not in sys.path:
+    sys.path.insert(0, str(project_root))
+
+try:
+    from diswet.io.readers import load_weather_data
+    from diswet.reporting.pdf_report import generate_qc_pdf
+except ImportError:
+    print("CRITICAL: Could not import diswet modules. Please check installation.")
+    sys.exit(1)
 
 def setup_plotting():
     sns.set_theme(style="whitegrid")
     plt.rcParams["figure.figsize"] = (12, 6)
 
-class QCReport(FPDF):
-    def header(self):
-        self.set_font('helvetica', 'B', 15)
-        self.cell(0, 10, 'Weather Data Quality Control Report', new_x=XPos.LMARGIN, new_y=YPos.NEXT, align='C')
-        self.ln(5)
-
-    def footer(self):
-        self.set_y(-15)
-        self.set_font('helvetica', 'I', 8)
-        self.cell(0, 10, f'Page {self.page_no()}', new_x=XPos.RIGHT, new_y=YPos.TOP, align='C')
-
-def generate_qc_pdf(file_path: str, stats: pd.Series, missing_info: dict, physical_info: dict, temporal_info: dict, plots: list[Path], output_path: Path):
-    pdf = QCReport()
-    pdf.add_page()
-    
-    # File Info
-    pdf.set_font("helvetica", size=10)
-    pdf.cell(0, 8, f"File: {file_path}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.cell(0, 8, f"Date: {pd.Timestamp.now().strftime('%Y-%m-%d %H:%M:%S')}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.ln(5)
-
-    # 1. Completeness
-    pdf.set_font("helvetica", 'B', 12)
-    pdf.cell(0, 10, "1. Completeness Check", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_font("helvetica", size=10)
-    pdf.cell(0, 6, f"Total Rows: {missing_info['total']}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.cell(0, 6, f"Missing Values: {missing_info['count']} ({missing_info['pct']:.2f}%)", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    if missing_info['pct'] > 5.0:
-        pdf.set_text_color(255, 0, 0)
-        pdf.cell(0, 6, "WARNING: Missing data exceeds 5%. Imputation might introduce bias.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        pdf.set_text_color(0, 0, 0)
-    else:
-        pdf.set_text_color(0, 128, 0)
-        pdf.cell(0, 6, "STATUS: Good.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        pdf.set_text_color(0, 0, 0)
-    pdf.ln(5)
-
-    # 2. Physical Range
-    pdf.set_font("helvetica", 'B', 12)
-    pdf.cell(0, 10, "2. Physical Range Check", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_font("helvetica", size=10)
-    pdf.cell(0, 6, f"Range Checked: {physical_info['min_limit']}C to {physical_info['max_limit']}C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    
-    if physical_info['low_count'] > 0:
-         pdf.set_text_color(255, 0, 0)
-         pdf.cell(0, 6, f"WARNING: Found {physical_info['low_count']} values below {physical_info['min_limit']}C.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    if physical_info['high_count'] > 0:
-         pdf.set_text_color(255, 0, 0)
-         pdf.cell(0, 6, f"WARNING: Found {physical_info['high_count']} values above {physical_info['max_limit']}C.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    
-    if physical_info['low_count'] == 0 and physical_info['high_count'] == 0:
-        pdf.set_text_color(0, 128, 0)
-        pdf.cell(0, 6, "STATUS: Pass (No physical outliers found).", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_text_color(0, 0, 0)
-    pdf.ln(5)
-
-    # 3. Temporal Consistency
-    pdf.set_font("helvetica", 'B', 12)
-    pdf.cell(0, 10, "3. Temporal Consistency (Spike Detection)", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_font("helvetica", size=10)
-    if temporal_info['spike_count'] > 0:
-        pdf.set_text_color(255, 0, 0)
-        pdf.cell(0, 6, f"WARNING: Found {temporal_info['spike_count']} suspicious jumps (> 5C/step).", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    else:
-        pdf.set_text_color(0, 128, 0)
-        pdf.cell(0, 6, "STATUS: Pass (No rapid fluctuations found).", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_text_color(0, 0, 0)
-    pdf.ln(5)
-
-    # 4. Statistics
-    pdf.set_font("helvetica", 'B', 12)
-    pdf.cell(0, 10, "4. Statistical Summary", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_font("helvetica", size=10)
-    
-    # Table header
-    col_width = 40
-    pdf.set_fill_color(230, 230, 230)
-    pdf.cell(col_width, 8, "Metric", border=1, new_x=XPos.RIGHT, new_y=YPos.TOP, align='C', fill=True)
-    pdf.cell(col_width, 8, "Value", border=1, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align='C', fill=True)
-    
-    for idx, val in stats.items():
-        pdf.cell(col_width, 8, str(idx), border=1)
-        pdf.cell(col_width, 8, f"{val:.2f}", border=1, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.ln(5)
-
-    # 5. Visualizations
-    pdf.add_page()
-    pdf.set_font("helvetica", 'B', 12)
-    pdf.cell(0, 10, "5. Visualizations", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    
-    for plot in plots:
-        if plot.exists():
-            pdf.image(str(plot), w=170)
-            pdf.ln(10)
-
-    pdf.output(str(output_path))
-    print(f"QC PDF Report generated: {output_path}")
-
-def check_weather_data(file_path: str, output_dir: str = "qc_output"):
+def check_weather_data(file_path: str, output_dir: str = "results_analysis/qc"):
     """
     Melakukan pemeriksaan Quality Control (QC) komprehensif pada data cuaca.
     Standar ilmiah untuk data meteorologi.
     """
     print(f"Starting Quality Control for: {file_path}")
     path = Path(file_path)
+    
+    if not path.exists():
+        print(f"\nCRITICAL ERROR: File '{file_path}' not found.")
+        print("-" * 50)
+        print("Available Excel files in current directory:")
+        found_any = False
+        for f in Path('.').glob('*.xlsx'):
+            if not f.name.startswith('~$'):  # Ignore temp files
+                print(f"  • \"{f.name}\"")
+                found_any = True
+        
+        if not found_any:
+            print("  (No .xlsx files found)")
+        print("-" * 50)
+        print("Tip: Use quotes for filenames with spaces, e.g., \"File Name.xlsx\"")
+        return
+
     out_path = Path(output_dir)
     out_path.mkdir(exist_ok=True)
 
     # 1. Load Data
     try:
-        if path.suffix in ['.xls', '.xlsx']:
-            df = pd.read_excel(path)
-        else:
-            df = pd.read_csv(path)
-            
-        # Standardize columns
-        if 'suhu_jam' in df.columns and 'T2M' not in df.columns:
-            df.rename(columns={'suhu_jam': 'T2M'}, inplace=True)
-            
-        # Ensure T2M exists
-        if 'T2M' not in df.columns:
-            print("ERROR: Column 'T2M' (or 'suhu_jam') not found.")
-            return
-            
-        # Handle Index if present as column or create default
-        if 'timestamp' in df.columns:
-            df.set_index('timestamp', inplace=True)
-        elif 'date' in df.columns:
-            df.set_index('date', inplace=True)
-            
-        # Convert index to datetime if possible, otherwise assume it's hourly sequential
-        # Try to parse index if it's object
-        try:
-            df.index = pd.to_datetime(df.index)
-        except Exception:
-            print("WARNING: Index could not be converted to datetime. Temporal checks will be limited.")
-
+        print("Using DisWeT Robust Loader...")
+        df = load_weather_data(path)
     except Exception as e:
         print(f"CRITICAL ERROR loading file: {e}")
         return

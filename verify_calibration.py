@@ -20,30 +20,25 @@ print("Loading original monthly input...")
 energy_path = Path("Input Data Konsumsi 2006_2025.xlsx")
 fallback_path = Path("Input_Data_Konsumsi_CORRECTED.xlsx")
 
-if energy_path.exists():
-    print(f"Reading {energy_path}...")
-    energy_df = pd.read_excel(energy_path)
-    # Check if valid
-    if 'Tahun' not in energy_df.columns and 'YEAR' in energy_df.columns:
-         print(f"WARNING: {energy_path} appears invalid (weather file?).")
-         if fallback_path.exists():
-             print(f"Switching to {fallback_path}...")
-             energy_df = pd.read_excel(fallback_path)
-         else:
-             raise ValueError("No valid energy data found.")
-elif fallback_path.exists():
-    print(f"Reading {fallback_path}...")
-    energy_df = pd.read_excel(fallback_path)
-else:
-    raise FileNotFoundError("Could not find energy input file.")
+# Use shared loader
+try:
+    from diswet.io.readers import load_energy_data
+except ImportError:
+    # If package is not installed, try to add current dir to path
+    if str(Path(__file__).parent.absolute()) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).parent.absolute()))
+    from diswet.io.readers import load_energy_data
 
-energy_df['day'] = 1
-energy_df['datetime'] = pd.to_datetime(
-    energy_df[['Tahun', 'MO', 'day']].rename(columns={'Tahun': 'year', 'MO': 'month'})
-)
-energy_df.set_index('datetime', inplace=True)
-if 'kWh PLN' in energy_df.columns:
-    energy_df.rename(columns={'kWh PLN': 'kWh'}, inplace=True)
+target_path = energy_path
+if not energy_path.exists() and fallback_path.exists():
+    target_path = fallback_path
+    print(f"Using fallback energy file: {target_path}...")
+
+try:
+    energy_df = load_energy_data(target_path)
+except Exception as e:
+    print(f"Error loading energy data: {e}")
+    sys.exit(1)
 
 # Aggregate hourly to monthly
 print("Aggregating hourly to monthly...")

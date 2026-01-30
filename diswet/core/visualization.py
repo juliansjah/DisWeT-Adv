@@ -10,6 +10,7 @@ from typing import Any
 import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
+import numpy as np
 
 from .models import DisWeTResult
 
@@ -76,7 +77,10 @@ def _save_monthly_distribution(result: DisWeTResult, output_dir: Path) -> None:
         plt.xlabel("Month", fontsize=12)
         plt.ylabel("Total Energy (kWh)", fontsize=12)
         plt.grid(True, axis='y', alpha=0.3, linestyle='--')
-        plt.tight_layout()
+        try:
+            plt.tight_layout()
+        except Exception:
+            pass
         plt.savefig(output_dir / "monthly_energy_timeseries.png", dpi=300, bbox_inches='tight')
         plt.close()
         
@@ -90,7 +94,10 @@ def _save_monthly_distribution(result: DisWeTResult, output_dir: Path) -> None:
         plt.xlabel("Month", fontsize=12)
         plt.ylabel("Total Energy (kWh)", fontsize=12)
         plt.grid(True, axis='y', alpha=0.3, linestyle='--')
-        plt.tight_layout()
+        try:
+            plt.tight_layout()
+        except Exception:
+            pass
         plt.savefig(output_dir / "monthly_energy_distribution_boxplot.png", dpi=300, bbox_inches='tight')
         plt.close()
         
@@ -237,7 +244,10 @@ def _save_plots(result: DisWeTResult, output_dir: Path) -> None:
     plt.ylabel("Energy Consumption (kWh)", fontsize=12)
     plt.legend(loc="upper right", frameon=True)
     plt.grid(True, alpha=0.3, linestyle='--')
-    plt.tight_layout()
+    try:
+        plt.tight_layout()
+    except Exception:
+        pass
     
     # Save with high resolution
     plt.savefig(output_dir / "hourly_energy_plot.png", dpi=300, bbox_inches='tight')
@@ -251,7 +261,10 @@ def _save_plots(result: DisWeTResult, output_dir: Path) -> None:
     plt.xlabel("Date", fontsize=12)
     plt.ylabel("Total Energy (kWh/day)", fontsize=12)
     plt.grid(True, alpha=0.3, linestyle='--')
-    plt.tight_layout()
+    try:
+        plt.tight_layout()
+    except Exception:
+        pass
     plt.savefig(output_dir / "daily_energy_plot.png", dpi=300, bbox_inches='tight')
     plt.close()
 
@@ -262,7 +275,10 @@ def _save_plots(result: DisWeTResult, output_dir: Path) -> None:
     plt.xlabel("Energy Consumption (kWh)", fontsize=12)
     plt.ylabel("Frequency", fontsize=12)
     plt.grid(True, alpha=0.3, linestyle='--')
-    plt.tight_layout()
+    try:
+        plt.tight_layout()
+    except Exception:
+        pass
     plt.savefig(output_dir / "energy_distribution_plot.png", dpi=300, bbox_inches='tight')
     plt.close()
 
@@ -271,3 +287,48 @@ def _save_summary(result: DisWeTResult, output_dir: Path) -> None:
     """Save JSON summary."""
     with open(output_dir / "result_summary.json", "w") as f:
         json.dump(result.to_dict(), f, indent=2)
+
+
+def plot_tornado_chart(tornado_data: list[tuple[str, float, float]], output_path: Path) -> None:
+    """
+    Plot Tornado Chart for Uncertainty Decomposition.
+    
+    Args:
+        tornado_data: List of tuples (parameter_name, delta_value, change_percent)
+        output_path: Path to save the plot
+    """
+    if not tornado_data:
+        return
+
+    # Sort by absolute impact
+    data = sorted(tornado_data, key=lambda x: abs(x[2]), reverse=True)
+    
+    labels = [f"{p} (+{d})" for p, d, _ in data]
+    changes = np.array([c for _, _, c in data], dtype=float)
+    colors = ["#d62728" if c < 0 else "#2ca02c" for c in changes]
+    
+    y = np.arange(len(labels))
+    plt.figure(figsize=(10, max(6, 0.5 * len(labels))))
+    plt.barh(y, changes, color=colors)
+    plt.yticks(y, labels)
+    plt.xlabel("% Change in Reduction Ratio")
+    plt.title("Uncertainty Decomposition: Tornado Chart", fontsize=14, fontweight='bold')
+    
+    # Add value labels
+    for i, v in enumerate(changes):
+        offset = 1 if v >= 0 else -1
+        # Adjust offset based on magnitude for better visibility
+        if abs(v) < 5: offset = 0.5 if v >= 0 else -0.5
+        
+        plt.text(v + offset, i, f"{v:.2f}%", va="center", ha="left" if v >= 0 else "right")
+    
+    plt.axvline(0, color="black", linewidth=0.8)
+    plt.grid(axis='x', linestyle='--', alpha=0.3)
+    
+    try:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        plt.savefig(output_path, dpi=300, bbox_inches="tight")
+    except Exception as e:
+        print(f"Warning: Could not save tornado chart: {e}")
+    finally:
+        plt.close()
