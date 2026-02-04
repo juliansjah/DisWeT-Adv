@@ -78,9 +78,9 @@ def check_weather_data(file_path: str, output_dir: str = "results_analysis/qc"):
         print("    STATUS: Good.")
 
     # 3. Physical Range Check (Validasi Fisik)
-    # Asumsi suhu bumi wajar: -60C sampai 60C (bisa disesuaikan dengan lokasi studi)
-    MIN_PHYSICAL = -10
-    MAX_PHYSICAL = 50
+    # Asumsi suhu bumi wajar: -50C sampai 60C (Consistent with DisWeT Engine)
+    MIN_PHYSICAL = -50
+    MAX_PHYSICAL = 60
     
     outliers_low = df[df['T2M'] < MIN_PHYSICAL]
     outliers_high = df[df['T2M'] > MAX_PHYSICAL]

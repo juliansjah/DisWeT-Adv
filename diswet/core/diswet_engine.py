@@ -126,7 +126,12 @@ class DisWeTEngine:
         # We calculate this on valid data only (after physical filter)
         valid_data = weather.loc[(weather["T2M"] >= PHYSICAL_MIN) & (weather["T2M"] <= PHYSICAL_MAX), "T2M"]
         if not valid_data.empty:
-            z_scores = np.abs(stats.zscore(valid_data))
+            # Check for zero variance to avoid RuntimeWarning from stats.zscore
+            if valid_data.std() < 1e-9:
+                 z_scores = np.zeros(len(valid_data))
+            else:
+                z_scores = np.abs(stats.zscore(valid_data))
+                
             outliers = z_scores > 3
             outlier_count = np.sum(outliers)
             
@@ -164,19 +169,27 @@ class DisWeTEngine:
 
         temp_effect = 0.02 * (merged["T2M"] - t_mean)
 
-        samples = []
-        for _ in range(self.config.monte_carlo_iter):
+        # Optimized Monte Carlo with running statistics to avoid OOM with high iterations
+        n_iter = self.config.monte_carlo_iter
+        sum_x = np.zeros(len(base))
+        sum_x2 = np.zeros(len(base))
+
+        for _ in range(n_iter):
             noise = np.random.normal(0, 0.05, len(base))
             # Apply effect and clip to non-negative
             hourly_sample = base * (1 + temp_effect + noise)
             hourly_sample = hourly_sample.clip(lower=0)
-            samples.append(hourly_sample)
+            
+            sum_x += hourly_sample
+            sum_x2 += hourly_sample**2
 
-        samples = np.vstack(samples)
-        
         # Calculate initial mean and std
-        raw_mean = samples.mean(axis=0)
-        raw_std = samples.std(axis=0)
+        raw_mean = sum_x / n_iter
+        # Variance = E[X^2] - (E[X])^2
+        raw_var = (sum_x2 / n_iter) - (raw_mean**2)
+        # Numerical stability: clip variance to >= 0
+        raw_var = np.maximum(raw_var, 0)
+        raw_std = np.sqrt(raw_var)
 
         # Mass Balance Calibration: Normalize to match monthly totals
         # This ensures sum(hourly) == monthly_total
@@ -304,37 +317,77 @@ class DisWeTEngine:
         cost_savings = energy_saved_total * TARIFF_IDR
 
         # --- STATISTICAL SIGNIFICANCE TESTING ---
-        # 1. Normality Test (Shapiro-Wilk)
-        # Note: Shapiro-Wilk is sensitive to large samples (N>5000), but we use it as a heuristic.
-        # If p > 0.05, assume normal.
-        try:
-            # Subsample if too large for Shapiro to avoid warning/error
-            sample_size = min(len(pre), 5000)
-            _, p_norm_pre = stats.shapiro(pre.sample(n=sample_size, random_state=42))
-            _, p_norm_post = stats.shapiro(post.sample(n=sample_size, random_state=42))
-            is_normal = (p_norm_pre > 0.05) and (p_norm_post > 0.05)
-        except Exception:
-            is_normal = False  # Fallback to non-parametric
-
-        # 2. Hypothesis Testing
-        # H0: No significant difference between Pre and Post means.
-        # H1: Significant difference exists.
-        if is_normal:
-            test_type = "Independent t-test"
-            stat, p_value = stats.ttest_ind(pre, post, equal_var=False)  # Welch's t-test
+        
+        # Zero Variance Check (Edge Case)
+        pre_std = pre.std()
+        post_std = post.std()
+        
+        if np.isclose(pre_std, 0) and np.isclose(post_std, 0):
+            test_type = "Deterministic (Zero Variance)"
+            mean_diff = pre.mean() - post.mean()
+            
+            if np.isclose(mean_diff, 0):
+                p_value = 1.0
+            else:
+                p_value = 0.0
+                
+            confidence_interval = (float(mean_diff), float(mean_diff))
+            is_significant = p_value < 0.05
+            
         else:
-            test_type = "Mann-Whitney U"
-            stat, p_value = stats.mannwhitneyu(pre, post, alternative='two-sided')
+            # 1. Normality Test (Shapiro-Wilk)
+            # Note: Shapiro-Wilk is sensitive to large samples (N>5000), but we use it as a heuristic.
+            # If p > 0.05, assume normal.
+            try:
+                # Subsample if too large for Shapiro to avoid warning/error
+                sample_size = min(len(pre), 5000)
+                _, p_norm_pre = stats.shapiro(pre.sample(n=sample_size, random_state=42))
+                _, p_norm_post = stats.shapiro(post.sample(n=sample_size, random_state=42))
+                is_normal = (p_norm_pre > 0.05) and (p_norm_post > 0.05)
+            except Exception:
+                is_normal = False  # Fallback to non-parametric
 
-        is_significant = p_value < 0.05
+            # 2. Hypothesis Testing
+            # H0: No significant difference between Pre and Post means.
+            # H1: Significant difference exists.
+            if is_normal:
+                test_type = "Independent t-test"
+                stat, p_value = stats.ttest_ind(pre, post, equal_var=False)  # Welch's t-test
+            else:
+                test_type = "Mann-Whitney U"
+                stat, p_value = stats.mannwhitneyu(pre, post, alternative='two-sided')
 
-        # 3. Confidence Interval (95%) for the Difference in Means
-        # Using t-distribution approximation
-        mean_diff = pre.mean() - post.mean()
-        std_diff = np.sqrt((pre.std()**2 / len(pre)) + (post.std()**2 / len(post)))
-        ci_lower = mean_diff - 1.96 * std_diff
-        ci_upper = mean_diff + 1.96 * std_diff
-        confidence_interval = (float(ci_lower), float(ci_upper))
+            is_significant = p_value < 0.05
+
+            # 3. Confidence Interval (95%) for the Difference in Means
+            # Using t-distribution approximation
+            mean_diff = pre.mean() - post.mean()
+            std_diff = np.sqrt((pre.std()**2 / len(pre)) + (post.std()**2 / len(post)))
+            
+            # Calculate Degrees of Freedom (Welch-Satterthwaite equation)
+            n1, n2 = len(pre), len(post)
+            s1, s2 = pre.std(), post.std()
+            
+            # Handle potentially zero variance in one group (but not both, handled above)
+            if s1 == 0:
+                s1 = 1e-9
+            if s2 == 0:
+                s2 = 1e-9
+            
+            dof_num = (s1**2/n1 + s2**2/n2)**2
+            dof_den = (s1**2/n1)**2/(n1-1) + (s2**2/n2)**2/(n2-1)
+            
+            if dof_den == 0:
+                dof = 1e9 # effectively infinite degrees of freedom
+            else:
+                dof = dof_num / dof_den
+            
+            # Get critical t-value for 95% CI (two-tailed)
+            t_crit = stats.t.ppf(0.975, dof)
+            
+            ci_lower = mean_diff - t_crit * std_diff
+            ci_upper = mean_diff + t_crit * std_diff
+            confidence_interval = (float(ci_lower), float(ci_upper))
 
         impact = InterventionImpact(
             reduction_ratio=float(reduction),
@@ -360,7 +413,7 @@ class DisWeTEngine:
         calibration_factors: pd.Series | None = None,
         reference_temp_mean: float | None = None,
         suppress_warnings: bool = False,
-        save_results: bool = True,
+        write_results: bool = True,
     ) -> DisWeTResult:
         """
         Execute full DisWeT pipeline.
@@ -387,13 +440,15 @@ class DisWeTEngine:
         )
         result.validate()
 
-        if self.config.results_dir and save_results:
+        if self.config.results_dir and write_results:
             self.logger.info(f"Saving results to {self.config.results_dir}")
             try:
-                # Pass weather dataframe for correlation plotting
-                save_results_func = globals().get('save_results')
-                if save_results_func:
-                    save_results_func(result, self.config.results_dir, weather_df=weather)
+                save_results(
+                    result, 
+                    self.config.results_dir, 
+                    weather_df=weather,
+                    intervention_date=self.config.intervention_date
+                )
             except Exception as e:
                 self.logger.error(f"Failed to save results: {e}")
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
-import numpy as np
+from typing import Any
 
 @dataclass
 class UncertaintyParam:
@@ -11,19 +10,17 @@ class UncertaintyParam:
     distribution: str
     mean: float
     std: float
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 class CascadedUncertaintyFramework:
-    STAGE_MODEL = "Model"
-    STAGE_DOWNSCALING = "Downscaling"
-    STAGE_ECONOMIC = "Economic"
-    
-    CATEGORY_ALEATORY = "Aleatory"
-    CATEGORY_EPISTEMIC = "Epistemic"
-    CATEGORY_SCENARIO = "Scenario"
-    
+    STAGE_MODEL = "model"
+    STAGE_ECONOMIC = "economic"
+    CATEGORY_ALEATORY = "aleatory"
+    CATEGORY_EPISTEMIC = "epistemic"
+    CATEGORY_SCENARIO = "scenario"
+
     def __init__(self):
-        self.registry: List[UncertaintyParam] = []
+        self.registry: list[UncertaintyParam] = []
         
     def register_uncertainty(
         self,
@@ -33,8 +30,16 @@ class CascadedUncertaintyFramework:
         distribution: str,
         mean: float,
         std: float,
-        **kwargs
-    ):
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        if std < 0:
+            raise ValueError(f"Standard deviation cannot be negative for parameter '{name}'")
+            
+        valid_distributions = {"normal", "lognormal", "uniform", "triangular"}
+        if distribution not in valid_distributions:
+            # Just a warning or strict? Let's be strict for robustness
+            raise ValueError(f"Unsupported distribution '{distribution}'. Must be one of {valid_distributions}")
+
         param = UncertaintyParam(
             name=name,
             stage=stage,
@@ -42,12 +47,9 @@ class CascadedUncertaintyFramework:
             distribution=distribution,
             mean=mean,
             std=std,
-            metadata=kwargs
+            metadata=metadata or {},
         )
         self.registry.append(param)
         
-    def get_uncertainties(self) -> List[UncertaintyParam]:
+    def get_uncertainties(self) -> list[UncertaintyParam]:
         return self.registry
-        
-    def get_by_stage(self, stage: str) -> List[UncertaintyParam]:
-        return [p for p in self.registry if p.stage == stage]

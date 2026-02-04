@@ -98,7 +98,7 @@ def main():
         weather, energy, weather_path = load_and_process_data()
         
         # Configuration
-        intervention_date = pd.Timestamp("2020-03-01") 
+        intervention_date = pd.Timestamp("2016-01-01") 
         results_dir = project_root / "results_analysis"
         results_dir.mkdir(exist_ok=True)
         
@@ -118,7 +118,7 @@ def main():
         config = DisWeTConfig(
             intervention_date=intervention_date,
             results_dir=results_dir,
-            monte_carlo_iter=1000,
+            monte_carlo_iter=10000,
             random_seed=42
         )
         

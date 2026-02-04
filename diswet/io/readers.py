@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 import pandas as pd
-import numpy as np
+import traceback
 
 __all__ = [
     "read_weather_csv",
@@ -75,6 +75,15 @@ def _validate_timezone(df: pd.DataFrame, name: str) -> None:
         raise ValueError(f"{name} CSV DatetimeIndex must be timezone-aware (e.g. UTC)")
 
 
+
+def _safe_to_int(x):
+    """Safely convert any value to int, defaulting to 0 on failure."""
+    try:
+        return int(float(x))
+    except (ValueError, TypeError):
+        return 0
+
+
 # ============================ ROBUST LOADERS ============================
 
 def load_weather_data(path: Path | str) -> pd.DataFrame:
@@ -93,15 +102,23 @@ def load_weather_data(path: Path | str) -> pd.DataFrame:
     if path.suffix.lower() in ['.xls', '.xlsx']:
         df = pd.read_excel(path)
     else:
-        # Try reading as standard time-series CSV first (index_col=0)
-        try:
-            df_std = pd.read_csv(path, index_col=0, parse_dates=True)
-            if isinstance(df_std.index, pd.DatetimeIndex):
-                df = df_std
-            else:
-                df = pd.read_csv(path)
-        except Exception:
-            df = pd.read_csv(path)
+        # Robust CSV Loading Strategy:
+        # 1. Read as flat CSV first
+        # 2. Check if DisWeT date columns are present
+        # 3. If NOT present, try re-reading as standard time-series (index_col=0)
+        
+        df = pd.read_csv(path)
+        
+        # Check for DisWeT date columns (YEAR, MO, DY, HR)
+        if not {'YEAR', 'MO', 'DY', 'HR'}.issubset(df.columns):
+            # Not DisWeT format. Try standard time-series load.
+            try:
+                df_std = pd.read_csv(path, index_col=0, parse_dates=True)
+                if isinstance(df_std.index, pd.DatetimeIndex):
+                    df = df_std
+            except Exception:
+                # Fallback to flat df if standard load fails
+                pass
 
     # 2. Standardize Columns
     # Map common Indonesian/Alternative names to DisWeT standard
@@ -118,14 +135,18 @@ def load_weather_data(path: Path | str) -> pd.DataFrame:
     required_date_cols = ['YEAR', 'MO', 'DY', 'HR']
     if all(col in df.columns for col in required_date_cols):
         try:
-            df['datetime'] = pd.to_datetime(
-                df[['YEAR', 'MO', 'DY', 'HR']].rename(
-                    columns={'YEAR': 'year', 'MO': 'month', 'DY': 'day', 'HR': 'hour'}
-                )
+            # Explicitly convert to integer to avoid potential type issues
+            date_df = df[required_date_cols].rename(
+                columns={'YEAR': 'year', 'MO': 'month', 'DY': 'day', 'HR': 'hour'}
             )
+            for col in date_df.columns:
+                # Use robust safe conversion
+                date_df[col] = date_df[col].apply(_safe_to_int)
+            
+            df['datetime'] = pd.to_datetime(date_df)
             df.set_index('datetime', inplace=True)
         except Exception as e:
-            raise ValueError(f"Failed to parse DisWeT date columns: {e}")
+            raise ValueError(f"Failed to parse DisWeT date columns: {e}") from e
     # Check for existing datetime column
     elif 'timestamp' in df.columns:
         df['datetime'] = pd.to_datetime(df['timestamp'])
@@ -137,7 +158,7 @@ def load_weather_data(path: Path | str) -> pd.DataFrame:
         # Try to use index if it looks like a date
         try:
             df.index = pd.to_datetime(df.index)
-        except:
+        except Exception:
             pass
 
     # 4. Validation
@@ -165,15 +186,27 @@ def load_energy_data(path: Path | str) -> pd.DataFrame:
     if path.suffix.lower() in ['.xls', '.xlsx']:
         df = pd.read_excel(path)
     else:
-        # Try reading as standard time-series CSV first (index_col=0)
-        try:
-            df_std = pd.read_csv(path, index_col=0, parse_dates=True)
-            if isinstance(df_std.index, pd.DatetimeIndex):
-                df = df_std
-            else:
-                df = pd.read_csv(path)
-        except Exception:
-            df = pd.read_csv(path)
+        # Robust CSV Loading Strategy:
+        # 1. Read as flat CSV first
+        # 2. Check if DisWeT date columns are present
+        # 3. If NOT present, try re-reading as standard time-series (index_col=0)
+        
+        df = pd.read_csv(path)
+        
+        # Check for DisWeT date columns (Tahun/YEAR, MO)
+        has_diswet_cols = (
+            {'Tahun', 'MO'}.issubset(df.columns) or 
+            {'YEAR', 'MO'}.issubset(df.columns)
+        )
+        
+        if not has_diswet_cols:
+            # Not DisWeT format. Try standard time-series load.
+            try:
+                df_std = pd.read_csv(path, index_col=0, parse_dates=True)
+                if isinstance(df_std.index, pd.DatetimeIndex):
+                    df = df_std
+            except Exception:
+                pass
 
     # 2. Check validity (avoid loading weather file as energy)
     if 'T2M' in df.columns or ('YEAR' in df.columns and 'HR' in df.columns):
@@ -193,26 +226,31 @@ def load_energy_data(path: Path | str) -> pd.DataFrame:
     if 'Tahun' in df.columns and 'MO' in df.columns:
         try:
             df['day'] = 1
-            df['datetime'] = pd.to_datetime(
-                df[['Tahun', 'MO', 'day']].rename(
-                    columns={'Tahun': 'year', 'MO': 'month'}
-                )
+            date_df = df[['Tahun', 'MO', 'day']].rename(
+                columns={'Tahun': 'year', 'MO': 'month'}
             )
+            for col in date_df.columns:
+                date_df[col] = date_df[col].apply(_safe_to_int)
+                
+            df['datetime'] = pd.to_datetime(date_df)
             df.set_index('datetime', inplace=True)
         except Exception as e:
-            raise ValueError(f"Failed to parse DisWeT energy date columns: {e}")
+            traceback.print_exc()
+            raise ValueError(f"Failed to parse DisWeT energy date columns: {e}") from e
     # English Format: YEAR, MO
     elif 'YEAR' in df.columns and 'MO' in df.columns:
         try:
             df['day'] = 1
-            df['datetime'] = pd.to_datetime(
-                df[['YEAR', 'MO', 'day']].rename(
-                    columns={'YEAR': 'year', 'MO': 'month'}
-                )
+            date_df = df[['YEAR', 'MO', 'day']].rename(
+                columns={'YEAR': 'year', 'MO': 'month'}
             )
+            for col in date_df.columns:
+                date_df[col] = date_df[col].apply(_safe_to_int)
+
+            df['datetime'] = pd.to_datetime(date_df)
             df.set_index('datetime', inplace=True)
         except Exception as e:
-            raise ValueError(f"Failed to parse date columns: {e}")
+            raise ValueError(f"Failed to parse date columns: {e}") from e
     elif 'timestamp' in df.columns:
         df['datetime'] = pd.to_datetime(df['timestamp'])
         df.set_index('datetime', inplace=True)

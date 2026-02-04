@@ -101,7 +101,7 @@ def generate_report(result, sensitivity_result, output_path: Path, plots: list[P
                  try:
                     pdf.image(str(plot), w=170)
                     pdf.ln(5)
-                 except:
+                 except Exception:
                      pass
 
     try:

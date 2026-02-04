@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -14,7 +13,7 @@ import numpy as np
 
 from .models import DisWeTResult
 
-def save_results(result: DisWeTResult, output_dir: Path, weather_df: pd.DataFrame | None = None) -> None:
+def save_results(result: DisWeTResult, output_dir: Path, weather_df: pd.DataFrame | None = None, intervention_date: pd.Timestamp | None = None) -> None:
     """
     Save DisWeT results to disk:
     1. CSV tables (hourly energy)
@@ -39,6 +38,67 @@ def save_results(result: DisWeTResult, output_dir: Path, weather_df: pd.DataFram
     
     # 5. Save Monthly Distribution
     _save_monthly_distribution(result, output_dir)
+    
+    # 6. Save Annual Distribution Comparison (Pre vs Post)
+    if intervention_date:
+        _save_annual_comparison(result, output_dir, intervention_date)
+
+def _save_annual_comparison(result: DisWeTResult, output_dir: Path, intervention_date: pd.Timestamp) -> None:
+    """
+    Plot Comparative Distribution of Annual Energy Consumption (Pre vs Post Upgrade).
+    """
+    try:
+        df = result.hourly_energy.data
+        
+        # Resample to Annual Totals
+        # Use 'YE' for Year End (pandas 2.2+) or 'Y' for older
+        try:
+            annual_totals = df["kWh_mean"].resample("YE").sum()
+        except ValueError:
+            annual_totals = df["kWh_mean"].resample("Y").sum()
+        
+        # Split into Pre and Post
+        pre_mask = annual_totals.index < intervention_date
+        post_mask = annual_totals.index >= intervention_date
+        
+        pre_data = annual_totals[pre_mask]
+        post_data = annual_totals[post_mask]
+        
+        if pre_data.empty or post_data.empty:
+            return
+
+        # Plot
+        plt.figure(figsize=(10, 6))
+        
+        # KDE Plot (Kernel Density Estimation)
+        if pre_data.std() > 0:
+            sns.kdeplot(pre_data, fill=True, label=f"Pre-Upgrade (< {intervention_date.year})", color="tab:blue", alpha=0.3)
+        else:
+            # Fallback for constant data
+            plt.hist(pre_data, density=True, label=f"Pre-Upgrade (< {intervention_date.year})", color="tab:blue", alpha=0.3)
+            
+        if post_data.std() > 0:
+            sns.kdeplot(post_data, fill=True, label=f"Post-Upgrade (>= {intervention_date.year})", color="tab:orange", alpha=0.3)
+        else:
+             # Fallback for constant data
+            plt.hist(post_data, density=True, label=f"Post-Upgrade (>= {intervention_date.year})", color="tab:orange", alpha=0.3)
+        
+        # Rug Plot (Show individual data points)
+        sns.rugplot(pre_data, color="tab:blue", height=0.1)
+        sns.rugplot(post_data, color="tab:orange", height=0.1)
+        
+        plt.title("Annual Energy Consumption Distribution (Weather Normalized)\nPre vs Post Upgrade", fontsize=14, fontweight='bold')
+        plt.xlabel("Annual Energy (kWh)", fontsize=12)
+        plt.ylabel("Density", fontsize=12)
+        plt.legend()
+        plt.grid(True, alpha=0.3, linestyle='--')
+        
+        plt.savefig(output_dir / "annual_energy_distribution_comparison.png", dpi=300, bbox_inches='tight')
+        plt.close()
+        
+    except Exception as e:
+        import logging
+        logging.getLogger("diswet").warning(f"Could not save annual comparison: {e}")
 
 def _save_monthly_distribution(result: DisWeTResult, output_dir: Path) -> None:
     """
@@ -77,10 +137,6 @@ def _save_monthly_distribution(result: DisWeTResult, output_dir: Path) -> None:
         plt.xlabel("Month", fontsize=12)
         plt.ylabel("Total Energy (kWh)", fontsize=12)
         plt.grid(True, axis='y', alpha=0.3, linestyle='--')
-        try:
-            plt.tight_layout()
-        except Exception:
-            pass
         plt.savefig(output_dir / "monthly_energy_timeseries.png", dpi=300, bbox_inches='tight')
         plt.close()
         
@@ -94,10 +150,6 @@ def _save_monthly_distribution(result: DisWeTResult, output_dir: Path) -> None:
         plt.xlabel("Month", fontsize=12)
         plt.ylabel("Total Energy (kWh)", fontsize=12)
         plt.grid(True, axis='y', alpha=0.3, linestyle='--')
-        try:
-            plt.tight_layout()
-        except Exception:
-            pass
         plt.savefig(output_dir / "monthly_energy_distribution_boxplot.png", dpi=300, bbox_inches='tight')
         plt.close()
         
@@ -113,9 +165,8 @@ def _save_daily_profile(result: DisWeTResult, weather_df: pd.DataFrame, output_d
         energy_hourly = result.hourly_energy.data
         energy_daily = energy_hourly["kWh_mean"].resample("D").sum()
         
-        # Prepare Weather Data (Daily Mean)
-        # Ensure we have the same timeframe
-        common_idx = energy_daily.index.intersection(weather_df.index.normalize().unique())
+    # Prepare Weather Data (Daily Mean)
+    # Ensure we have the same timeframe
         
         # Resample weather to daily mean if it's hourly
         weather_daily = weather_df.resample("D").mean()
@@ -157,8 +208,7 @@ def _save_daily_profile(result: DisWeTResult, weather_df: pd.DataFrame, output_d
         else:
              ax3.text(0.5, 0.5, "Humidity Data (RH2M) Missing", ha='center', va='center')
 
-        plt.tight_layout()
-        plt.savefig(output_dir / "daily_energy_weather_profile.png", dpi=300)
+        plt.savefig(output_dir / "daily_energy_weather_profile.png", dpi=300, bbox_inches='tight')
         plt.close()
         
     except Exception as e:
@@ -191,8 +241,7 @@ def _save_correlation_plot(result: DisWeTResult, weather_df: pd.DataFrame, outpu
         plt.xlim(0, 40)
         
         plt.legend()
-        plt.tight_layout()
-        plt.savefig(output_dir / "weather_energy_correlation.png", dpi=300)
+        plt.savefig(output_dir / "weather_energy_correlation.png", dpi=300, bbox_inches='tight')
         plt.close()
     except Exception as e:
         print(f"Warning: Could not create correlation plot: {e}")
@@ -244,10 +293,6 @@ def _save_plots(result: DisWeTResult, output_dir: Path) -> None:
     plt.ylabel("Energy Consumption (kWh)", fontsize=12)
     plt.legend(loc="upper right", frameon=True)
     plt.grid(True, alpha=0.3, linestyle='--')
-    try:
-        plt.tight_layout()
-    except Exception:
-        pass
     
     # Save with high resolution
     plt.savefig(output_dir / "hourly_energy_plot.png", dpi=300, bbox_inches='tight')
@@ -261,10 +306,6 @@ def _save_plots(result: DisWeTResult, output_dir: Path) -> None:
     plt.xlabel("Date", fontsize=12)
     plt.ylabel("Total Energy (kWh/day)", fontsize=12)
     plt.grid(True, alpha=0.3, linestyle='--')
-    try:
-        plt.tight_layout()
-    except Exception:
-        pass
     plt.savefig(output_dir / "daily_energy_plot.png", dpi=300, bbox_inches='tight')
     plt.close()
 
@@ -275,10 +316,6 @@ def _save_plots(result: DisWeTResult, output_dir: Path) -> None:
     plt.xlabel("Energy Consumption (kWh)", fontsize=12)
     plt.ylabel("Frequency", fontsize=12)
     plt.grid(True, alpha=0.3, linestyle='--')
-    try:
-        plt.tight_layout()
-    except Exception:
-        pass
     plt.savefig(output_dir / "energy_distribution_plot.png", dpi=300, bbox_inches='tight')
     plt.close()
 
@@ -318,7 +355,8 @@ def plot_tornado_chart(tornado_data: list[tuple[str, float, float]], output_path
     for i, v in enumerate(changes):
         offset = 1 if v >= 0 else -1
         # Adjust offset based on magnitude for better visibility
-        if abs(v) < 5: offset = 0.5 if v >= 0 else -0.5
+        if abs(v) < 5:
+            offset = 0.5 if v >= 0 else -0.5
         
         plt.text(v + offset, i, f"{v:.2f}%", va="center", ha="left" if v >= 0 else "right")
     

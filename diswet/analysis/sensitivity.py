@@ -46,7 +46,7 @@ class SensitivityAnalyzer:
             calibration_factors=calibration_factors,
             reference_temp_mean=reference_temp_mean,
             suppress_warnings=True,
-            save_results=False
+            write_results=False
         )
         perturbed_impact = perturbed_res.impact.reduction_ratio
 
@@ -107,7 +107,7 @@ class SensitivityAnalyzer:
                 calibration_factors=calibration_factors,
                 reference_temp_mean=reference_temp_mean,
                 suppress_warnings=True,
-                save_results=False
+                write_results=False
             )
             
             change = 0.0 if baseline == 0 else ((r.impact.reduction_ratio - baseline) / baseline) * 100.0

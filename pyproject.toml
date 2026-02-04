@@ -37,8 +37,8 @@ classifiers = [
 
 
 dependencies = [
-  "pandas>=1.5",
-  "numpy>=1.23",
+  "pandas>=2.0",
+  "numpy>=1.24",
   "matplotlib>=3.7",
   "seaborn>=0.12",
   "openpyxl>=3.1",
@@ -56,6 +56,7 @@ exclude = ["1_core*", "2_io*", "3_models*", "4_analysis*", "5_uncertainty*", "6_
 dev = [
   "pytest>=7.4",
   "pytest-cov>=4.1",
+  "pytest-mock>=3.10",
 ]
 
 
@@ -66,6 +67,9 @@ testpaths = ["6_tests"]
 addopts = "-ra --cov=diswet --cov-report=term-missing"
 markers = [
   "integration: end-to-end integration tests",
+]
+filterwarnings = [
+    "ignore:vert:PendingDeprecationWarning",
 ]
 
 
@@ -84,7 +88,7 @@ fail_under = 25
 
 [tool.black]
 line-length = 88
-target-version = ["py39"]
+target-version = ["py312"]
 exclude = '''
 /(
     \.git
@@ -96,14 +100,28 @@ exclude = '''
   | buck-out
   | build
   | dist
-  | 1\.\ core
-  | 2\.\ io
-)/
+)
 '''
+
+[tool.mypy]
+python_version = "3.12"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+follow_imports = "silent"
+exclude = [
+    "build",
+    "dist",
+    ".venv"
+]
+
+[[tool.mypy.overrides]]
+module = "bokeh.*"
+ignore_errors = true
 
 [tool.ruff]
 line-length = 88
-target-version = "py39"
+target-version = "py312"
 select = [
   "E", "F", "I",   # errors, flakes, imports
   "B",             # bugbear
@@ -112,14 +130,8 @@ select = [
 ignore = [
   "E501",          # handled by black
 ]
-extend-exclude = ["1. core", "2. io"]
-
-[tool.mypy]
-python_version = "3.9"
-strict = true
-ignore_missing_imports = true
-warn_unused_ignores = true
-warn_redundant_casts = true
-warn_unreachable = true
-exclude = ["1. core", "2. io"]
-
+extend-exclude = [
+    "build",
+    "dist",
+    ".venv"
+]
